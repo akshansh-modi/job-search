@@ -471,10 +471,16 @@ export async function POST(req: Request) {
       // the stream never idles during the filtered phase. Unknown event types are
       // ignored by the client's switch, so this is safe for older tabs too.
       const tagFilter = kind === "latex-cv" ? createTagEnvelopeFilter(LATEX_TAG) : kind === "email-draft" ? createTagEnvelopeFilter(EMAIL_TAG) : kind === "triage" ? createTagEnvelopeFilter(TRIAGE_TAG) : null;
+      // fork: the last visible agent text, so a report-less evaluate run says WHY
+      // (JD unreadable, employer not confirmed…) instead of a bare "Failed".
+      let visibleTail = "";
       const sendAgentText = (text: string) => {
         const filter = cvFilter ?? reportFilter ?? tagFilter;
         const visible = filter ? filter.push(text) : text;
-        if (visible) send({ type: "text", text: visible });
+        if (visible) {
+          send({ type: "text", text: visible });
+          visibleTail = (visibleTail + visible).slice(-600);
+        }
       };
       /** Surface non-fatal issues in the run log rather than only a server log. */
       const sendWarnings = (warnings: string[]) => {
@@ -777,7 +783,8 @@ export async function POST(req: Request) {
             cleanExit,
           });
           if (!outcome.ok) {
-            send({ type: "error", msg: outcome.message });
+            const reason = visibleTail.trim().split(/\n+/).filter(Boolean).pop()?.slice(0, 220);
+            send({ type: "error", msg: reason ? `${outcome.message} Agent's last words: "${reason}"` : outcome.message });
           } else if (envelope?.ok !== true) {
             send({ type: "error", msg: "Internal error: the evaluate run passed its gate with no report to save — please report this." });
           } else {
