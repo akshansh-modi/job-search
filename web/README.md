@@ -153,9 +153,52 @@ sh web/scripts/install-scan-schedule.sh
 Remove it with `web/scripts/uninstall-scan-schedule.ps1` on Windows or
 `sh web/scripts/uninstall-scan-schedule.sh` on macOS and Linux. It runs as the
 current user (never as root), and Windows and macOS need a logged-in session. The task runs only
-`web/scripts/scheduled-jobs-runner.mjs`; it never evaluates roles, applies, or invokes
-an AI model. Job definitions and run history stay in the gitignored `data/`
-directory.
+`web/scripts/scheduled-jobs-runner.mjs`; it never fully evaluates roles or applies. The
+portals and full-dataset engines never call an AI model; the Company watch engine below
+calls Haiku once per run that finds new postings. Job definitions and run history stay
+in the gitignored `data/` directory.
+
+### Company watch (fork)
+
+The **Company watch** engine checks a short list of target employers' own careers
+sites several times a day, so roles that close within a week or two are not missed.
+Each run:
+
+1. reads every employer's board (India only) and drops senior titles, support roles,
+   and postings whose required section asks for more than 2 years;
+2. adds new postings to `## Pending` in `data/pipeline.md` with a `yrs:` label, and
+   remembers every posting it has seen in `data/watch-seen.tsv`, so nothing is added twice;
+3. scores the new postings with Haiku (`claude -p --model haiku`, no tools) against
+   `modes/_brief.md`, the same brief triage uses, as PASS / MARGINAL / FAIL;
+4. sends the PASS and MARGINAL ones, with links, to Telegram.
+
+It never runs a full evaluation; pick roles from the inbox for that. Haiku uses your
+Claude plan and runs only when a check finds something new.
+
+**Setup**
+
+1. The engine runs `local/watch-companies.mjs`, a gitignored fork-local script (listed
+   in `config/local-paths.txt`). The employers it watches are the entries in its
+   `SOURCES` map; add one by adding a source there. The experience ceiling is
+   `MAX_YEARS` at the top of the file.
+2. Check it by hand without writing anything: `node local/watch-companies.mjs --dry-run`.
+3. For Telegram, put a bot token and your chat id in the gitignored `.env` at the
+   repository root (create a bot with @BotFather, send it any message, then read your
+   chat id from `https://api.telegram.org/bot<token>/getUpdates`):
+
+   ```
+   TELEGRAM_BOT_TOKEN=...
+   TELEGRAM_CHAT_ID=...        # TELEGRAM_OWNER_ID is accepted too, to share an existing bot
+   ```
+
+   Without them the watcher still runs and prints the scores to the run output.
+4. Install the 15-minute worker above (`sh web/scripts/install-scan-schedule.sh`).
+5. In the web UI open **Scheduled scans**, create a job, choose the engine
+   **Company watch (Haiku + Telegram)** and a cadence (every 3 hours works well). The
+   keyword and location filters on that form do not apply to this engine.
+
+Pause, edit, **Run now** and run history work as for any scheduled scan. To run one
+job from a terminal: `node web/scripts/scheduled-jobs-runner.mjs --job <job id>`.
 
 ## Plan usage meter
 

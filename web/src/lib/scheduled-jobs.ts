@@ -11,7 +11,9 @@ import { assertScheduledJobBody } from "./scheduled-job-input.mjs";
 import { scheduledStorePath } from "./scheduled-runner-path.mjs";
 
 export type JobStatus = "active" | "paused" | "deleted";
-export type ScanEngine = "full" | "portals";
+// fork: "watch" runs local/watch-companies.mjs (target employers + Haiku triage + Telegram).
+export type ScanEngine = "full" | "portals" | "watch";
+const ENGINES: ScanEngine[] = ["full", "portals", "watch"];
 export type ScheduleUnit = "minutes" | "hours" | "days";
 
 export type ScheduledJob = {
@@ -96,8 +98,8 @@ export function parseScheduledJobInput(raw: unknown, base?: ScheduledJob): JobFi
   }
   const fallbackName = base?.name || "Scheduled scan";
   const name = String(input.name ?? fallbackName).trim().slice(0, 80) || fallbackName;
-  if (input.engine !== undefined && input.engine !== "portals" && input.engine !== "full") throw new ScheduledJobValidationError("Invalid scan engine.");
-  const engine: ScanEngine = input.engine === "portals" || input.engine === "full" ? input.engine : base?.engine || "full";
+  if (input.engine !== undefined && !ENGINES.includes(input.engine as ScanEngine)) throw new ScheduledJobValidationError("Invalid scan engine.");
+  const engine: ScanEngine = ENGINES.includes(input.engine as ScanEngine) ? (input.engine as ScanEngine) : base?.engine || "full";
   const unit = cleanUnit(input.unit, base?.unit || "hours");
   const every = cleanEvery(input.every, unit, base?.every || 1);
   const timezone = validateTimezone(String(input.timezone ?? base?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC")

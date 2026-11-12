@@ -766,3 +766,16 @@ test("a non-object scheduled-job patch is rejected by input validation", () => {
     assert.throws(() => assertScheduledJobBody(value), /object/);
   }
 });
+
+test("fork: the watch engine runs the company watcher with no portals overlay and counts its added rows", () => {
+  assert.deepEqual(buildScanCommand({ engine: "watch", filters: {} }), { script: "local/watch-companies.mjs", args: [] });
+  assert.equal(extractRolesFound("watch", "2026-11-12: 13 new posting(s) added to the inbox\n"), 13);
+  assert.equal(extractRolesFound("watch", "nothing here"), 0);
+  let overlay;
+  const result = executeJob(fs.mkdtempSync(path.join(os.tmpdir(), "watch-")), { id: "w1", engine: "watch", filters: {} }, {
+    spawnFn: (_bin, args, opts) => { overlay = opts.env.CAREER_OPS_PORTALS; assert.equal(args[0], "local/watch-companies.mjs"); return { status: 0, stdout: "2026-11-12: 2 new posting(s) added to the inbox" }; },
+  });
+  assert.equal(result.state, "success");
+  assert.equal(result.rolesFound, 2);
+  assert.equal(overlay, undefined);
+});

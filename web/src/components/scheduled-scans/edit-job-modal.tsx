@@ -122,6 +122,7 @@ export function EditJobModal({
               >
                 <option value="full">Full ATS Dataset Sweep</option>
                 <option value="portals">Zero-Token Portals.yml</option>
+                <option value="watch">Company watch (Haiku + Telegram)</option>
               </select>
             </div>
 
