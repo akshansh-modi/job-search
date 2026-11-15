@@ -24,6 +24,7 @@ import {
   executeJob,
   extractRolesFound,
   MAX_ATTEMPTS,
+  MAX_SLEPT_RETRIES,
   MAX_RUNS,
   nextFutureRun,
   recordCompletion,
@@ -687,6 +688,53 @@ test("executeJob reports a scanner timeout as a timeout and does not retry it", 
     assert.equal(timedOut.attempt, 1);
     assert.equal(timedOut.message, `Scanner timed out after ${SCAN_TIMEOUT_MS / 60_000} minutes.`);
   } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test("fork: a timeout that outlasted the limit (the Mac slept mid-run) is run again", () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "career-ops-scheduled-slept-"));
+  const job = { id: "11111111-1111-4111-8111-111111111111", engine: "watch", filters: {} };
+  const timeout = () => ({ status: null, signal: "SIGTERM", stdout: "", stderr: "", error: Object.assign(new Error("spawnSync node ETIMEDOUT"), { code: "ETIMEDOUT" }) });
+  const realNow = Date.now;
+  let clock = realNow();
+  Date.now = () => clock;
+  try {
+    let attempts = 0;
+    const woke = executeJob(temp, job, {
+      spawnFn: () => {
+        attempts += 1;
+        if (attempts > 1) return { status: 0, stdout: "2026-11-15: 2 new posting(s) added to the inbox\n", stderr: "" };
+        clock += 4 * 60 * 60_000; // killed four hours after it started: the lid was closed
+        return timeout();
+      },
+    });
+    assert.equal(attempts, 2);
+    assert.equal(woke.state, "success");
+    assert.equal(woke.attempt, 1); // the slept run does not count as an attempt
+    assert.equal(woke.rolesFound, 2);
+
+    // A long night: more slept runs than MAX_ATTEMPTS, then the lid opens.
+    attempts = 0;
+    const night = executeJob(temp, job, {
+      spawnFn: () => {
+        attempts += 1;
+        if (attempts > MAX_ATTEMPTS + 2) return { status: 0, stdout: "2026-11-15: 0 new posting(s) added to the inbox\n", stderr: "" };
+        clock += 30 * 60_000;
+        return timeout();
+      },
+    });
+    assert.equal(attempts, MAX_ATTEMPTS + 3);
+    assert.equal(night.state, "success");
+
+    // Never awake: it stops at the cap and says it was sleep, not a slow scan.
+    attempts = 0;
+    const asleep = executeJob(temp, job, { spawnFn: () => { attempts += 1; clock += 4 * 60 * 60_000; return timeout(); } });
+    assert.equal(attempts, MAX_SLEPT_RETRIES + 1);
+    assert.equal(asleep.state, "failed");
+    assert.equal(asleep.message, "The Mac went to sleep during the scan.");
+  } finally {
+    Date.now = realNow;
     fs.rmSync(temp, { recursive: true, force: true });
   }
 });
