@@ -5,12 +5,11 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Undo2 } from "lucide-react";
 import { useJobs } from "@/components/jobs/job-store";
 import type { InboxJob } from "@/lib/career-ops";
-import type { AtsSource } from "@/lib/explore";
-import { ATS_SOURCES } from "@/lib/explore";
-import { daysSince, seniorityFromTitle, sourceFromUrl, SENIORITY_ORDER, type Seniority } from "@/lib/inbox";
+import { daysSince, seniorityFromTitle, SENIORITY_LABEL, SENIORITY_ORDER } from "@/lib/inbox";
+import { EXPERIENCE_LABEL, EXPERIENCE_ORDER, REGION_LABEL, REGION_ORDER, SITE_LABEL, SITE_ORDER, experienceBand, regionsFromLocation, siteFromUrl } from "@/lib/inbox-facets.mjs";
 import { cursorAfterRemoval, inboxCommand, moveCursor, selectionWithout, typingFromTarget } from "@/lib/inbox-keys.mjs";
 import { inboxScoreTarget, skippableJobs } from "@/lib/inbox-score-target.mjs";
-import { FacetChips } from "./facet-chips";
+import { FacetChips, type FacetGroup } from "./facet-chips";
 import { TriageRow, type AiTriage, type RowScore } from "./triage-row";
 import { ShortlistTray, type ShortItem } from "./shortlist-tray";
 import { cn } from "@/lib/cn";
@@ -24,6 +23,17 @@ const SHORTLIST_KEY = "career-ops:shortlist";
 const HIDDEN_KEY = "career-ops:hidden";
 const BATCH = 20;
 type UndoNotice = { label: string; fn: () => Promise<void>; busy?: boolean; error?: string };
+
+// The pill facets, in the order they show. Each row carries zero or more tags per
+// facet (a role in "Bangalore, Gurgaon" has two regions); a facet with picks keeps
+// the rows that carry any of them.
+const FACETS = [
+  { key: "region", name: "Where", order: REGION_ORDER, label: REGION_LABEL },
+  { key: "exp", name: "Experience", order: EXPERIENCE_ORDER, label: EXPERIENCE_LABEL },
+  { key: "site", name: "Source", order: SITE_ORDER, label: SITE_LABEL },
+  { key: "seniority", name: "Level", order: SENIORITY_ORDER as string[], label: SENIORITY_LABEL },
+];
+type Tags = Record<string, string[]>;
 
 // The inbox as a TRIAGE surface: Abundance → Triage → Shortlist → Opt-in Score.
 // Default is a small fresh batch (never the full wall); free facets + Save/Skip narrow
@@ -48,8 +58,7 @@ export function InboxTriage({ inbox }: { inbox: InboxJob[] }) {
 
   // facets
   const [within, setWithin] = useState<number | null>(null);
-  const [sources, setSources] = useState<Set<AtsSource>>(() => new Set());
-  const [seniorities, setSeniorities] = useState<Set<Seniority>>(() => new Set());
+  const [picked, setPicked] = useState<Record<string, Set<string>>>({});
   const [locQ, setLocQ] = useState("");
   const [kw, setKw] = useState("");
   const [showAll, setShowAll] = useState(false);
@@ -123,11 +132,19 @@ export function InboxTriage({ inbox }: { inbox: InboxJob[] }) {
   // triages once (and Save/Skip/score, all keyed by URL, act on it coherently).
   const enriched = useMemo(() => {
     const seen = new Set<string>();
-    const out: { job: InboxJob; source: AtsSource | null; seniority: Seniority | null; age: number | null }[] = [];
+    const out: { job: InboxJob; source: string | null; tags: Tags; age: number | null }[] = [];
     for (const job of inbox) {
       if (seen.has(job.url)) continue;
       seen.add(job.url);
-      out.push({ job, source: sourceFromUrl(job.url), seniority: seniorityFromTitle(job.role), age: daysSince(job.postedAt, now) });
+      const source = siteFromUrl(job.url);
+      const seniority = seniorityFromTitle(job.role);
+      const tags: Tags = {
+        region: regionsFromLocation(job.location),
+        exp: [experienceBand(job.yrs)],
+        site: source ? [source] : [],
+        seniority: seniority ? [seniority] : [],
+      };
+      out.push({ job, source, tags, age: daysSince(job.postedAt, now) });
     }
     return out;
   }, [inbox, now]);
@@ -162,30 +179,39 @@ export function InboxTriage({ inbox }: { inbox: InboxJob[] }) {
   }, [jobs]);
 
   // facet options — only surface what's actually present in the (non-hidden) data
-  const availSources = useMemo(() => {
-    const set = new Set<AtsSource>();
-    for (const e of enriched) if (e.source && !hidden.includes(e.job.url)) set.add(e.source);
-    return ATS_SOURCES.filter((s) => set.has(s));
-  }, [enriched, hidden]);
-  const availSeniorities = useMemo(() => {
-    const set = new Set<Seniority>();
-    for (const e of enriched) if (e.seniority && !hidden.includes(e.job.url)) set.add(e.seniority);
-    return SENIORITY_ORDER.filter((s) => set.has(s));
-  }, [enriched, hidden]);
+  const groups = useMemo<FacetGroup[]>(() => {
+    const shown = enriched.filter((e) => !hidden.includes(e.job.url));
+    return FACETS.map((f) => {
+      const counts = new Map<string, number>();
+      for (const e of shown) for (const t of e.tags[f.key]) counts.set(t, (counts.get(t) ?? 0) + 1);
+      return {
+        key: f.key,
+        label: f.name,
+        options: f.order.filter((id) => counts.has(id)).map((id) => ({ id, label: f.label[id], count: counts.get(id)! })),
+        active: picked[f.key] ?? new Set<string>(),
+        toggle: (id: string) =>
+          setPicked((p) => {
+            const next = new Set(p[f.key]);
+            if (!next.delete(id)) next.add(id);
+            return { ...p, [f.key]: next };
+          }),
+      };
+    });
+  }, [enriched, hidden, picked]);
+  const anyPicked = Object.values(picked).some((set) => set.size > 0);
 
   const filtered = useMemo(
     () =>
       enriched.filter((e) => {
         if (hidden.includes(e.job.url)) return false;
         if (within != null && (e.age == null || e.age > within)) return false;
-        if (sources.size && (!e.source || !sources.has(e.source))) return false;
-        if (seniorities.size && (!e.seniority || !seniorities.has(e.seniority))) return false;
+        for (const [key, set] of Object.entries(picked)) if (set.size && !e.tags[key].some((t) => set.has(t))) return false;
         if (locQ.trim() && !(e.job.location || "").toLowerCase().includes(locQ.trim().toLowerCase())) return false;
         if (kw.trim() && !`${e.job.company} ${e.job.role}`.toLowerCase().includes(kw.trim().toLowerCase())) return false;
         if (!inTriageView(aiTriage[e.job.url]?.verdict, triageView)) return false;
         return true;
       }),
-    [enriched, hidden, within, sources, seniorities, locQ, kw, aiTriage, triageView],
+    [enriched, hidden, within, picked, locQ, kw, aiTriage, triageView],
   );
 
   // 🔴 SINGLE ORDER PLUG POINT — freshness only (newest first_seen first; unknown last).
@@ -193,7 +219,7 @@ export function InboxTriage({ inbox }: { inbox: InboxJob[] }) {
   // touch relevance. This is the whole firewall in one line.
   const ordered = useMemo(() => [...filtered].sort((a, b) => (a.age ?? Infinity) - (b.age ?? Infinity)), [filtered]);
 
-  const anyFacet = within != null || sources.size > 0 || seniorities.size > 0 || locQ.trim() !== "" || kw.trim() !== "" || triageView != null;
+  const anyFacet = within != null || anyPicked || locQ.trim() !== "" || kw.trim() !== "" || triageView != null;
   const capped = !showAll && !anyFacet;
   const visible = capped ? ordered.slice(0, BATCH) : ordered;
   const hiddenCount = hidden.length;
@@ -402,20 +428,15 @@ export function InboxTriage({ inbox }: { inbox: InboxJob[] }) {
       <FacetChips
         within={within}
         setWithin={setWithin}
-        sources={sources}
-        toggleSource={(s) => setSources((set) => { const n = new Set(set); n.has(s) ? n.delete(s) : n.add(s); return n; })}
-        seniorities={seniorities}
-        toggleSeniority={(s) => setSeniorities((set) => { const n = new Set(set); n.has(s) ? n.delete(s) : n.add(s); return n; })}
+        groups={groups}
         locQ={locQ}
         setLocQ={setLocQ}
         kw={kw}
         setKw={setKw}
-        availSources={availSources}
-        availSeniorities={availSeniorities}
         resultCount={filtered.length}
         totalCount={enriched.length - hiddenCount}
         anyActive={anyFacet}
-        onClear={() => { setWithin(null); setSources(new Set()); setSeniorities(new Set()); setLocQ(""); setKw(""); if (triageView) setTriageView(null); }}
+        onClear={() => { setWithin(null); setPicked({}); setLocQ(""); setKw(""); if (triageView) setTriageView(null); }}
       />
 
       {/* batch header: fresh slice by default, or the full filtered set */}

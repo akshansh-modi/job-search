@@ -20,6 +20,7 @@ test("full URL | Company | Role row still parses", () => {
     location: undefined,
     compensation: undefined,
     postedAt: undefined,
+    yrs: undefined,
   });
 });
 

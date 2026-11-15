@@ -1,28 +1,25 @@
 "use client";
 
 import { Search, X } from "lucide-react";
-import type { AtsSource } from "@/lib/explore";
-import { ATS_LABEL } from "@/lib/explore";
-import { FRESHNESS_WINDOWS, SENIORITY_LABEL, type Seniority } from "@/lib/inbox";
+import { FRESHNESS_WINDOWS } from "@/lib/inbox";
 import { CostBadge } from "@/components/cost/cost-badge";
 import { cn } from "@/lib/cn";
 
 // Free, client-side facets over the raw firehose — 0 tokens, instant. Mirrors the
 // Explore chip language so the two surfaces read as one system. On mobile the chip
 // row scrolls INSIDE its own container (never the page).
+/** One multi-select pill group (region, experience, job site, seniority): only the
+ *  options present in the inbox, each with how many roles carry it. */
+export type FacetGroup = { key: string; label: string; options: { id: string; label: string; count: number }[]; active: Set<string>; toggle: (id: string) => void };
+
 export function FacetChips({
   within,
   setWithin,
-  sources,
-  toggleSource,
-  seniorities,
-  toggleSeniority,
+  groups,
   locQ,
   setLocQ,
   kw,
   setKw,
-  availSources,
-  availSeniorities,
   resultCount,
   totalCount,
   anyActive,
@@ -30,16 +27,11 @@ export function FacetChips({
 }: {
   within: number | null;
   setWithin: (d: number | null) => void;
-  sources: Set<AtsSource>;
-  toggleSource: (s: AtsSource) => void;
-  seniorities: Set<Seniority>;
-  toggleSeniority: (s: Seniority) => void;
+  groups: FacetGroup[];
   locQ: string;
   setLocQ: (v: string) => void;
   kw: string;
   setKw: (v: string) => void;
-  availSources: AtsSource[];
-  availSeniorities: Seniority[];
   resultCount: number;
   totalCount: number;
   anyActive: boolean;
@@ -83,18 +75,6 @@ export function FacetChips({
           ))}
         </div>
 
-        {availSources.map((s) => (
-          <Pill key={s} on={sources.has(s)} onClick={() => toggleSource(s)}>
-            {ATS_LABEL[s]}
-          </Pill>
-        ))}
-
-        {availSeniorities.map((s) => (
-          <Pill key={s} on={seniorities.has(s)} onClick={() => toggleSeniority(s)}>
-            {SENIORITY_LABEL[s]}
-          </Pill>
-        ))}
-
         {/* location contains */}
         <input
           value={locQ}
@@ -114,6 +94,18 @@ export function FacetChips({
         )}
       </div>
 
+      {/* one labelled row per facet; a facet with nothing to offer is not drawn */}
+      {groups.filter((g) => g.options.length > 0).map((g) => (
+        <div key={g.key} role="group" aria-label={g.label} className="flex items-center gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible sm:pb-0">
+          <span className="w-[4.5rem] shrink-0 text-[11px] font-medium uppercase tracking-wide text-faint">{g.label}</span>
+          {g.options.map((o) => (
+            <Pill key={o.id} on={g.active.has(o.id)} onClick={() => g.toggle(o.id)}>
+              {o.label} <span className="tabular-nums opacity-60">{o.count}</span>
+            </Pill>
+          ))}
+        </div>
+      ))}
+
       {/* Token-honesty is bidirectional: the "free" reassurance is as always-visible
           as the tray's "spend" cue (mobile + desktop) — never desktop-only. */}
       <div className="flex items-center gap-1.5">
@@ -129,6 +121,7 @@ function Pill({ on, onClick, children }: { on: boolean; onClick: () => void; chi
     <button
       type="button"
       onClick={onClick}
+      aria-pressed={on}
       className={cn(
         "shrink-0 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors max-sm:min-h-[44px]",
         on ? "border-brand/40 bg-brand-soft text-brand-text" : "border-border text-muted hover:text-foreground",

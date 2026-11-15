@@ -3,8 +3,7 @@
 import Link from "next/link";
 import { Bookmark, BookmarkCheck, Loader2, X } from "lucide-react";
 import type { InboxJob } from "@/lib/career-ops";
-import type { AtsSource } from "@/lib/explore";
-import { ATS_LABEL } from "@/lib/explore";
+import { SITE_LABEL, minYears } from "@/lib/inbox-facets.mjs";
 import { unscoredInboxHref } from "@/lib/posting-url.mjs";
 import { Badge } from "@/components/ui/badge";
 import { CompanyLogo } from "@/components/company-logo";
@@ -50,7 +49,8 @@ export function TriageRow({
   index: number;
   cursor: boolean;
   job: InboxJob;
-  source: AtsSource | null;
+  /** Job site or ATS the posting URL lives on (inbox-facets.mjs); null for an employer's own site. */
+  source: string | null;
   age: number | null;
   scored?: RowScore;
   /** AI triage (data/triage.json): verdict + reason, shown as advice only. */
@@ -105,7 +105,13 @@ export function TriageRow({
         </p>
         <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-faint">
           {job.location && <span className="truncate">{job.location}</span>}
-          {source && <span className="rounded bg-surface-hover px-1 py-px font-medium text-muted">{ATS_LABEL[source]}</span>}
+          {source && <span className="rounded bg-surface-hover px-1 py-px font-medium text-muted">{SITE_LABEL[source]}</span>}
+          {minYears(job.yrs) != null && (
+            <span className="rounded bg-surface-hover px-1 py-px font-medium text-muted" title="Experience the job description states">
+              {job.yrs} yrs
+            </span>
+          )}
+          {job.compensation && <span className="truncate">{job.compensation}</span>}
           {ago && <span>{ago}</span>}
           {/* 🔴 CRUDA: honest "not scored" — no fabricated match%. */}
           {!evaluated && !ai && <span className="italic text-muted">not scored</span>}
