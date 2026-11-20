@@ -98,11 +98,14 @@ export function CreateJobModal({
               >
                 <option value="full">Full ATS Dataset Sweep</option>
                 <option value="portals">Zero-Token Portals.yml</option>
+                <option value="watch">Company watch (Haiku + Telegram)</option>
               </select>
               <p className="mt-1 text-[11px] text-faint">
                 {engine === "full"
                   ? "Sweeps public Greenhouse/Lever/Ashby datasets."
-                  : "Scans pre-configured portals.yml companies (0 AI cost)."}
+                  : engine === "watch"
+                    ? "Checks your target employers' own boards (India, ≤2 yrs); Haiku scores new roles and Telegram alerts you. Keyword filters below don't apply."
+                    : "Scans pre-configured portals.yml companies (0 AI cost)."}
               </p>
             </div>
 

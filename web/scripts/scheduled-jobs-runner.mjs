@@ -110,6 +110,8 @@ function numericFilter(value, fallback, minimum, maximum = Number.POSITIVE_INFIN
 }
 
 export function buildScanCommand(job) {
+  // fork: the company watcher reads its own sources and writes data/pipeline.md itself.
+  if (job.engine === "watch") return { script: "local/watch-companies.mjs", args: [] };
   const filters = job.filters || {};
   const sinceDays = numericFilter(filters.sinceDays, 7, 1);
   if (job.engine === "portals") {
@@ -130,6 +132,7 @@ export function buildScanCommand(job) {
 }
 
 export function extractRolesFound(engine, stdout) {
+  if (engine === "watch") return Number(stdout.match(/(\d+) new posting\(s\) added/)?.[1] ?? 0);
   if (engine === "full") {
     try {
       const result = JSON.parse(stdout);
@@ -200,7 +203,7 @@ export function executeJob(root, job, options = {}) {
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
     let tempPortals = null;
     try {
-      tempPortals = writeJobPortals(root, job);
+      tempPortals = job.engine === "watch" ? null : writeJobPortals(root, job);
       const command = buildScanCommand(job);
       const result = spawnFn(
         process.execPath,
@@ -210,7 +213,7 @@ export function executeJob(root, job, options = {}) {
           env: {
             ...process.env,
             CAREER_OPS_ROOT: root,
-            CAREER_OPS_PORTALS: tempPortals,
+            ...(tempPortals ? { CAREER_OPS_PORTALS: tempPortals } : {}),
             // The scanner runs with cwd = the checkout; a relative override is
             // resolved here, the way the web resolves it, so both read one file.
             ...(process.env.CAREER_OPS_PROFILE?.trim() ? { CAREER_OPS_PROFILE: getProfilePath(root) } : {}),
