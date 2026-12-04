@@ -1,35 +1,14 @@
 // Pure, client-side derivations for the inbox triage view. Every signal here is
-// FREE — parsed from data the raw posting already carries (URL host, title text,
-// first_seen date). 🔴 None of this ranks or scores relevance; it only labels and
+// FREE — parsed from data the raw posting already carries (title text, first_seen
+// date; the URL-host, region and experience labels live in inbox-facets.mjs). 🔴 None of this ranks or scores relevance; it only labels and
 // buckets so the cheap facet filters can narrow the firehose with zero tokens.
-
-import type { AtsSource } from "@/lib/explore";
-
-/** Which ATS a posting lives on, derived from its URL host (0 tokens, no network).
- *  Matches on the registrable domain anchored at a dot boundary (host === base OR
- *  host ends with ".base") — never a bare substring, so "greenhouse.io.evil.com"
- *  or "notlever.co" can't be misread as that ATS. */
-export function sourceFromUrl(url: string): AtsSource | null {
-  let host = "";
-  try {
-    host = new URL(url).hostname.toLowerCase();
-  } catch {
-    return null;
-  }
-  const domainIs = (base: string) => host === base || host.endsWith(`.${base}`);
-  if (domainIs("greenhouse.io")) return "greenhouse";
-  if (domainIs("lever.co")) return "lever";
-  if (domainIs("ashbyhq.com")) return "ashby";
-  if (domainIs("myworkdayjobs.com") || domainIs("workday.com")) return "workday";
-  return null;
-}
 
 // Coarse seniority buckets, detected from the title. Ordered senior→junior so the
 // facet chips read top-down; a title that matches nothing gets no tag (still shows,
 // just untagged). We only ever surface buckets that actually appear in the data.
 export type Seniority = "lead" | "staff" | "senior" | "mid" | "junior" | "intern";
 export const SENIORITY_ORDER: Seniority[] = ["lead", "staff", "senior", "mid", "junior", "intern"];
-export const SENIORITY_LABEL: Record<Seniority, string> = {
+export const SENIORITY_LABEL: Record<string, string> = {
   lead: "Lead / Mgr",
   staff: "Staff+",
   senior: "Senior",

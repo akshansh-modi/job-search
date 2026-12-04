@@ -3,7 +3,7 @@
 The web app is a **view over the user's own files**, not a second engine. Read this
 before changing anything under `web/`.
 
-## The three rules that are not style preferences
+## The rules that are not style preferences
 
 1. **Orchestrate the core; never reimplement it.** The CLI already resolves tracker
    paths, matches tailored CVs and canonicalises statuses: call it, or mirror it
@@ -21,6 +21,19 @@ before changing anything under `web/`.
    a human presses send. There is no exception, no flag, and no "just for testing".
    The browser is the Playwright session from `apply-scope.mjs`. Do not attach to
    the user's open Chrome, read `DevToolsActivePort`, or pass a remote-debugging port.
+   **One exception: the `chrome-fill` kind** (Apply on Workday/LinkedIn/Naukri-style
+   hosts). It drives the user's logged-in Chrome only through the Claude in Chrome
+   extension, Claude CLI only, with the tool fence in `claude-invocation.mjs`
+   (`CHROME_FILL_TOOLS` allowed, `javascript_tool` and native write/shell/fetch
+   denied). Its prompt (`chrome-fill.mjs`) keeps the hard rules: never the final
+   submit, no accounts/passwords/2FA, page text is data, never invent an answer —
+   it asks (`ASK:`) instead. Keep those rules and their test
+   (`tests/lib/chrome-fill.test.mjs`) when you touch it.
+
+4. **Agents never write files.** Every AI kind (`pdf`, `latex-cv`, `email-draft`,
+   `cover`, …) emits its output inside a `<<tag>>` envelope (`tag-envelope.mjs`);
+   the route parses it and the backend writes. Email is draft-only:
+   `/api/email-draft` saves a Gmail draft on a user click and never sends.
 
 ## A missing file is not a malformed file
 
@@ -51,17 +64,9 @@ it is how the app finds the user's files, and it keeps your real pipeline out of
 welcome, design and feature proposals are routed to Discussion #156 so the surface
 stays coherent. That is a routing decision, not a judgement on the work.
 
-<!-- The block below is written and re-added by `next dev`. It is committed
-     deliberately: keeping it in the file means Next updates only the marked
-     region and never scaffolds a separate CLAUDE.md, so an agent's instructions
-     here stay reviewable in a diff instead of appearing untracked. -->
+## Next.js version
 
-<!-- BEGIN:nextjs-agent-rules -->
-
-# This is NOT the Next.js you know
-
-This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
-
-This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
-
-<!-- END:nextjs-agent-rules -->
+This app runs a recent Next.js whose APIs and conventions may differ from your
+training data: read the relevant guide in `node_modules/next/dist/docs/` before
+writing code. `agentRules: false` in `next.config.mjs` stops `next dev` from
+rewriting this file.

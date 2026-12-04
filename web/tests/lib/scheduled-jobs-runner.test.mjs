@@ -24,6 +24,7 @@ import {
   executeJob,
   extractRolesFound,
   MAX_ATTEMPTS,
+  MAX_SLEPT_RETRIES,
   MAX_RUNS,
   nextFutureRun,
   recordCompletion,
@@ -147,6 +148,27 @@ test("scheduled overlay falls back to portal title keywords and preserves hard l
     assert.equal(explicit.state, "success");
     assert.deepEqual(overlay.title_filter.positive, ["designer"]);
     assert.deepEqual(overlay.title_filter_full.positive, ["designer"]);
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test("empty job filter lists keep portals.yml's negatives and location lists", () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "career-ops-scheduled-keep-"));
+  fs.writeFileSync(path.join(temp, "portals.yml"), "title_filter:\n  positive: [engineer]\n  negative: [Principal]\nlocation_filter:\n  always_allow: [India]\n  allow: [Pune]\n", "utf8");
+  const job = { id: "22222222-2222-4222-8222-222222222222", engine: "portals", filters: { positive: [], negative: [], allow: [], alwaysAllow: [], block: ["Delhi"] } };
+  try {
+    let overlay;
+    executeJob(temp, job, {
+      spawnFn: (_node, _args, options) => {
+        overlay = yaml.load(fs.readFileSync(options.env.CAREER_OPS_PORTALS, "utf8"));
+        return { status: 0, stdout: "New offers added: 0\n", stderr: "" };
+      },
+    });
+    assert.deepEqual(overlay.title_filter.negative, ["Principal"]);
+    assert.deepEqual(overlay.location_filter.always_allow, ["India"]);
+    assert.deepEqual(overlay.location_filter.allow, ["Pune"]);
+    assert.deepEqual(overlay.location_filter.block, ["Delhi"]);
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
   }
@@ -670,6 +692,53 @@ test("executeJob reports a scanner timeout as a timeout and does not retry it", 
   }
 });
 
+test("fork: a timeout that outlasted the limit (the Mac slept mid-run) is run again", () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "career-ops-scheduled-slept-"));
+  const job = { id: "11111111-1111-4111-8111-111111111111", engine: "watch", filters: {} };
+  const timeout = () => ({ status: null, signal: "SIGTERM", stdout: "", stderr: "", error: Object.assign(new Error("spawnSync node ETIMEDOUT"), { code: "ETIMEDOUT" }) });
+  const realNow = Date.now;
+  let clock = realNow();
+  Date.now = () => clock;
+  try {
+    let attempts = 0;
+    const woke = executeJob(temp, job, {
+      spawnFn: () => {
+        attempts += 1;
+        if (attempts > 1) return { status: 0, stdout: "2026-11-15: 2 new posting(s) added to the inbox\n", stderr: "" };
+        clock += 4 * 60 * 60_000; // killed four hours after it started: the lid was closed
+        return timeout();
+      },
+    });
+    assert.equal(attempts, 2);
+    assert.equal(woke.state, "success");
+    assert.equal(woke.attempt, 1); // the slept run does not count as an attempt
+    assert.equal(woke.rolesFound, 2);
+
+    // A long night: more slept runs than MAX_ATTEMPTS, then the lid opens.
+    attempts = 0;
+    const night = executeJob(temp, job, {
+      spawnFn: () => {
+        attempts += 1;
+        if (attempts > MAX_ATTEMPTS + 2) return { status: 0, stdout: "2026-11-15: 0 new posting(s) added to the inbox\n", stderr: "" };
+        clock += 30 * 60_000;
+        return timeout();
+      },
+    });
+    assert.equal(attempts, MAX_ATTEMPTS + 3);
+    assert.equal(night.state, "success");
+
+    // Never awake: it stops at the cap and says it was sleep, not a slow scan.
+    attempts = 0;
+    const asleep = executeJob(temp, job, { spawnFn: () => { attempts += 1; clock += 4 * 60 * 60_000; return timeout(); } });
+    assert.equal(attempts, MAX_SLEPT_RETRIES + 1);
+    assert.equal(asleep.state, "failed");
+    assert.equal(asleep.message, "The Mac went to sleep during the scan.");
+  } finally {
+    Date.now = realNow;
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});
+
 test("scan failure messages skip progress, stack frames and the Node banner", () => {
   assert.equal(stderrCause(`${FULL_SCAN_PROGRESS}Error: portals.yml not found. Run onboarding first.\n`), "Error: portals.yml not found. Run onboarding first.");
   const uncaught = [
@@ -744,4 +813,17 @@ test("a non-object scheduled-job patch is rejected by input validation", () => {
   for (const value of [null, "status", ["status"]]) {
     assert.throws(() => assertScheduledJobBody(value), /object/);
   }
+});
+
+test("fork: the watch engine runs the company watcher with no portals overlay and counts its added rows", () => {
+  assert.deepEqual(buildScanCommand({ engine: "watch", filters: {} }), { script: "local/watch-companies.mjs", args: [] });
+  assert.equal(extractRolesFound("watch", "2026-11-12: 13 new posting(s) added to the inbox\n"), 13);
+  assert.equal(extractRolesFound("watch", "nothing here"), 0);
+  let overlay;
+  const result = executeJob(fs.mkdtempSync(path.join(os.tmpdir(), "watch-")), { id: "w1", engine: "watch", filters: {} }, {
+    spawnFn: (_bin, args, opts) => { overlay = opts.env.CAREER_OPS_PORTALS; assert.equal(args[0], "local/watch-companies.mjs"); return { status: 0, stdout: "2026-11-12: 2 new posting(s) added to the inbox" }; },
+  });
+  assert.equal(result.state, "success");
+  assert.equal(result.rolesFound, 2);
+  assert.equal(overlay, undefined);
 });

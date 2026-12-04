@@ -3,13 +3,20 @@
 import Link from "next/link";
 import { Bookmark, BookmarkCheck, Loader2, X } from "lucide-react";
 import type { InboxJob } from "@/lib/career-ops";
-import type { AtsSource } from "@/lib/explore";
-import { ATS_LABEL } from "@/lib/explore";
+import { SITE_LABEL, minYears } from "@/lib/inbox-facets.mjs";
 import { unscoredInboxHref } from "@/lib/posting-url.mjs";
 import { Badge } from "@/components/ui/badge";
 import { CompanyLogo } from "@/components/company-logo";
 import { cn } from "@/lib/cn";
 import { inboxScoreTarget } from "@/lib/inbox-score-target.mjs";
+
+export type AiTriage = { verdict: "PASS" | "MARGINAL" | "FAIL" | "SKIP"; score: number; reason: string; model: string; at: string };
+const AI_TONE: Record<AiTriage["verdict"], string> = {
+  PASS: "bg-emerald-500/15 text-emerald-800 dark:text-emerald-400",
+  MARGINAL: "bg-amber-500/15 text-amber-800 dark:text-amber-400",
+  FAIL: "bg-red-500/10 text-red-700 dark:text-red-400",
+  SKIP: "bg-surface-hover text-muted",
+};
 
 export type RowScore = { score: number | null; tone: "good" | "warn" | "bad" | "muted"; jobId: string; running: boolean; reportN?: number | null };
 
@@ -26,20 +33,28 @@ function agoLabel(age: number | null): string | null {
 // "not scored" (CRUDA) — never a fake match%. Once its shortlist eval finishes it
 // flips to EVALUADA (a real A–F badge). Save→shortlist / Skip→hidden are free + undoable.
 export function TriageRow({
+  index,
+  cursor,
   job,
   source,
   age,
   scored,
+  ai,
   selected,
   shortlisted,
   onToggleSelect,
   onSave,
   onSkip,
 }: {
+  index: number;
+  cursor: boolean;
   job: InboxJob;
-  source: AtsSource | null;
+  /** Job site or ATS the posting URL lives on (inbox-facets.mjs); null for an employer's own site. */
+  source: string | null;
   age: number | null;
   scored?: RowScore;
+  /** AI triage (data/triage.json): verdict + reason, shown as advice only. */
+  ai?: AiTriage;
   selected: boolean;
   shortlisted: boolean;
   onToggleSelect: () => void;
@@ -59,9 +74,11 @@ export function TriageRow({
 
   return (
     <li
+      data-triage-index={index}
       className={cn(
         "flex items-center gap-2.5 px-3 py-2.5 transition-colors sm:gap-3 sm:px-4",
         selected ? "bg-brand-soft/50" : "hover:bg-surface-hover",
+        cursor && "ring-2 ring-inset ring-brand",
         evaluated && "opacity-95",
       )}
     >
@@ -88,11 +105,23 @@ export function TriageRow({
         </p>
         <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-faint">
           {job.location && <span className="truncate">{job.location}</span>}
-          {source && <span className="rounded bg-surface-hover px-1 py-px font-medium text-muted">{ATS_LABEL[source]}</span>}
+          {source && <span className="rounded bg-surface-hover px-1 py-px font-medium text-muted">{SITE_LABEL[source]}</span>}
+          {minYears(job.yrs) != null && (
+            <span className="rounded bg-surface-hover px-1 py-px font-medium text-muted" title="Experience the job description states">
+              {job.yrs} yrs
+            </span>
+          )}
+          {job.compensation && <span className="truncate">{job.compensation}</span>}
           {ago && <span>{ago}</span>}
           {/* 🔴 CRUDA: honest "not scored" — no fabricated match%. */}
-          {!evaluated && <span className="italic text-muted">not scored</span>}
+          {!evaluated && !ai && <span className="italic text-muted">not scored</span>}
+          {!evaluated && ai && (
+            <span className={cn("rounded px-1 py-px font-medium", AI_TONE[ai.verdict])} title={`AI triage ${ai.at} · ${ai.model}`}>
+              {ai.verdict} {ai.score}/5
+            </span>
+          )}
         </p>
+        {!evaluated && ai && <p className="mt-0.5 line-clamp-2 text-[11px] text-muted">{ai.reason}</p>}
       </div>
 
       {/* EVALUADA state (right-aligned, visually distinct from raw rows) */}

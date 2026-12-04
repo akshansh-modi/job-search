@@ -22,6 +22,10 @@ const CODE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..
 export const MAX_RUNS = 100;
 export const MAX_ATTEMPTS = 3;
 export const SCAN_TIMEOUT_MS = 25 * 60 * 1_000;
+// fork: a "timeout" that lasted this much longer than the limit was not a slow scan.
+const SLEPT_SLACK_MS = 60 * 1_000;
+// Each slept attempt is at least SCAN_TIMEOUT_MS of closed lid, so 30 covers a long night.
+export const MAX_SLEPT_RETRIES = 30;
 const MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
 export const QUEUE_CLAIM_STALE_MS = 30 * 1_000;
 
@@ -110,6 +114,8 @@ function numericFilter(value, fallback, minimum, maximum = Number.POSITIVE_INFIN
 }
 
 export function buildScanCommand(job) {
+  // fork: the company watcher reads its own sources and writes data/pipeline.md itself.
+  if (job.engine === "watch") return { script: "local/watch-companies.mjs", args: [] };
   const filters = job.filters || {};
   const sinceDays = numericFilter(filters.sinceDays, 7, 1);
   if (job.engine === "portals") {
@@ -130,6 +136,7 @@ export function buildScanCommand(job) {
 }
 
 export function extractRolesFound(engine, stdout) {
+  if (engine === "watch") return Number(stdout.match(/(\d+) new posting\(s\) added/)?.[1] ?? 0);
   if (engine === "full") {
     try {
       const result = JSON.parse(stdout);
@@ -158,18 +165,23 @@ function writeJobPortals(root, job) {
   if (!positive.length && !fallbackPositive.length) {
     throw new Error("Scheduled scans require title keywords in the job or portals.yml title_filter.positive.");
   }
+  // An empty list in the job means "not set here": keep portals.yml's own list, as
+  // `positive` always has. Overwriting with [] silently dropped the user's negative
+  // titles and location allow-list, so a portals scan let in every country.
+  const orBase = (list, baseList) => (Array.isArray(list) && list.length ? list : Array.isArray(baseList) ? baseList : []);
   base.title_filter = {
     ...(base.title_filter || {}),
     positive: positive.length ? positive : fallbackPositive,
-    negative: Array.isArray(filters.negative) ? filters.negative : [],
+    negative: orBase(filters.negative, base.title_filter?.negative),
   };
   if (base.title_filter_full) base.title_filter_full = { ...base.title_filter_full, ...base.title_filter };
+  const loc = base.location_filter || {};
   base.location_filter = {
-    ...(base.location_filter || {}),
-    allow: Array.isArray(filters.allow) ? filters.allow : [],
-    block: Array.isArray(filters.block) ? filters.block : [],
-    block_hard: Array.isArray(filters.blockHard) ? filters.blockHard : [],
-    always_allow: Array.isArray(filters.alwaysAllow) ? filters.alwaysAllow : [],
+    ...loc,
+    allow: orBase(filters.allow, loc.allow),
+    block: orBase(filters.block, loc.block),
+    block_hard: orBase(filters.blockHard, loc.block_hard),
+    always_allow: orBase(filters.alwaysAllow, loc.always_allow),
   };
 
   const tempDir = path.join(root, "data", "tmp");
@@ -184,6 +196,14 @@ function writeJobPortals(root, job) {
  * spawn error is retryable just like a non-zero scanner exit, while cleanup
  * still runs before the next attempt. A scanner that ran into the timeout is
  * not retried: the same sweep would hit the same limit, three times over.
+ *
+ * fork: the exception is a Mac that slept through the run. launchd starts a
+ * due job inside a few-second background wake, the scanner freezes when the
+ * machine sleeps again, and it is killed as "timed out" hours later, when the
+ * lid opens. That attempt never reached the limit, so it is run again and
+ * does not use up one of the MAX_ATTEMPTS: during a long sleep the retry
+ * itself starts in another background wake and freezes the same way (seen
+ * 2026-11-15: two attempts lost that way before the lid opened).
  */
 
 export function executeJob(root, job, options = {}) {
@@ -191,11 +211,13 @@ export function executeJob(root, job, options = {}) {
   const startedAt = Date.now();
   let lastError = "Scan failed";
   let finalAttempt = MAX_ATTEMPTS;
+  let sleptRetries = 0;
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
     let tempPortals = null;
+    const attemptStartedAt = Date.now();
     try {
-      tempPortals = writeJobPortals(root, job);
+      tempPortals = job.engine === "watch" ? null : writeJobPortals(root, job);
       const command = buildScanCommand(job);
       const result = spawnFn(
         process.execPath,
@@ -205,7 +227,7 @@ export function executeJob(root, job, options = {}) {
           env: {
             ...process.env,
             CAREER_OPS_ROOT: root,
-            CAREER_OPS_PORTALS: tempPortals,
+            ...(tempPortals ? { CAREER_OPS_PORTALS: tempPortals } : {}),
             // The scanner runs with cwd = the checkout; a relative override is
             // resolved here, the way the web resolves it, so both read one file.
             ...(process.env.CAREER_OPS_PROFILE?.trim() ? { CAREER_OPS_PROFILE: getProfilePath(root) } : {}),
@@ -229,6 +251,14 @@ export function executeJob(root, job, options = {}) {
       }
       lastError = scanFailureMessage(result, { timeoutMs: SCAN_TIMEOUT_MS });
       if (result.error?.code === "ETIMEDOUT") {
+        if (Date.now() - attemptStartedAt > SCAN_TIMEOUT_MS + SLEPT_SLACK_MS) {
+          lastError = "The Mac went to sleep during the scan.";
+          if (sleptRetries < MAX_SLEPT_RETRIES) {
+            sleptRetries += 1;
+            attempt -= 1; // the same attempt again
+            continue;
+          }
+        }
         finalAttempt = attempt;
         break;
       }
